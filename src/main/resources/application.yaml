@@ -1,0 +1,64 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: szn-escrow
+
+  # Enables Java 21 Virtual Threads for high concurrency
+  threads:
+    virtual:
+      enabled: true
+
+  # Multipart File Upload Limits
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 10MB
+      max-request-size: 50MB
+
+  # Database Connection Configuration
+  datasource:
+    url: jdbc:mysql://localhost:3306/szn_escrow_db?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
+    username: root
+    password: admin
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+  # JPA / Hibernate Configuration
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+        dialect: org.hibernate.dialect.MySQLDialect
+
+  # Disable Flyway for now
+  flyway:
+    enabled: false
+
+  # Spring Mail Configuration (Gmail SMTP)
+  mail:
+    host: smtp.gmail.com
+    port: 587
+    username: saisaizarnitun@gmail.com
+    password: nbow knxs vhim fyhg
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+
+# Custom Security & Application Properties
+app:
+  jwt:
+    secret: VeryLongSuperSecretKeyForSZNEscrowPlatformSigningMustBe32Bytes
+    expiration-ms: 86400000 # 24 Hours
+  security:
+    encryptor:
+      secret: VeryLongSuperSecretKeyForSZNEscrowPlatformSigningMustBe32Bytes
+      salt: a1b2c3d4e5f67890
+  file:
+    upload-dir: uploads/listings
