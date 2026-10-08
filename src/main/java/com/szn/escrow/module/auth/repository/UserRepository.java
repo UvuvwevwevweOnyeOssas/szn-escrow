@@ -1,9 +1,11 @@
 package com.szn.escrow.module.auth.repository;
 
+import com.szn.escrow.module.auth.entity.Role;   // 👈 add
 import com.szn.escrow.module.auth.entity.User;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;   // 👈 add
 import java.util.Optional;
 
 @Repository
@@ -22,4 +24,6 @@ public interface UserRepository extends JpaRepository<User, Long> {
     Boolean existsByPhoneNumber(String phoneNumber);
 
     Boolean existsByEmail(String email);
+
+    List<User> findByRole(Role role);   // 👈 ADD THIS
 }

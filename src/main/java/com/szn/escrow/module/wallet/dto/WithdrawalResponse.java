@@ -20,5 +20,6 @@ public class WithdrawalResponse {
     private WithdrawalStatus status;
     private String adminTransactionRef;
     private String rejectionReason;
+    private String adminProofUrl;
     private LocalDateTime createdAt;
 }

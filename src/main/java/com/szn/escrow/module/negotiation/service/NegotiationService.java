@@ -4,19 +4,21 @@ import com.szn.escrow.module.auth.repository.UserRepository;
 import com.szn.escrow.module.listing.entity.GameListing;
 import com.szn.escrow.module.listing.repository.GameListingRepository;
 import com.szn.escrow.module.negotiation.dto.NegotiationDto;
-import com.szn.escrow.module.negotiation.dto.SignalEventDto;
 import com.szn.escrow.module.negotiation.entity.*;
 import com.szn.escrow.module.negotiation.repository.*;
+import com.szn.escrow.module.notification.service.NotificationService;
 import com.szn.escrow.module.wallet.service.WalletService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
 import java.util.List;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class NegotiationService {
@@ -28,7 +30,7 @@ public class NegotiationService {
     private final UserRepository userRepository;
     private final GameListingRepository listingRepository;
     private final WalletService walletService;
-    private final SimpMessagingTemplate messagingTemplate;
+    private final NotificationService notificationService;
 
     @Transactional
     public NegotiationDto.RoomResponse createRoom(Long buyerId, NegotiationDto.CreateRoomRequest request) {
@@ -45,6 +47,17 @@ public class NegotiationService {
 
         if (actualSellerId.equals(buyerId)) {
             throw new IllegalArgumentException("Sellers cannot initiate a negotiation room on their own listing.");
+        }
+
+        if (listing.getStatus() == GameListing.ListingStatus.RESERVED) {
+            throw new IllegalStateException(
+                    "This listing is currently reserved by another buyer."
+            );
+        }
+        if (listing.getStatus() == GameListing.ListingStatus.SOLD) {
+            throw new IllegalStateException(
+                    "This listing has already been sold."
+            );
         }
 
         userRepository.findById(request.getSellerId())
@@ -75,16 +88,29 @@ public class NegotiationService {
 
         NegotiationDto.RoomResponse response = mapToRoomResponse(savedRoom);
 
-        // Notify seller live over their private notification channel
-        SignalEventDto notification = SignalEventDto.builder()
-                .type(SignalEventDto.EventType.ROOM_CREATED)
-                .roomId(savedRoom.getId())
-                .senderId(buyerId)
-                .payload(response)
-                .timestamp(LocalDateTime.now())
-                .build();
+        try {
+            notificationService.create(
+                    actualSellerId,
+                    "ROOM_CREATED",
+                    "New negotiation started",
+                    "A buyer opened a negotiation on your listing.",
+                    "/negotiations/room/" + savedRoom.getId()
+            );
+        } catch (Exception e) {
+            log.warn("Failed to notify seller about new room: {}", e.getMessage());
+        }
 
-        messagingTemplate.convertAndSend("/topic/user/" + actualSellerId + "/notifications", notification);
+        try {
+            notificationService.notifyAdmins(
+                    "ROOM_CREATED",
+                    "New negotiation room",
+                    "Buyer #" + buyerId + " opened a room on listing #" + request.getListingId()
+                            + " (Room #" + savedRoom.getId() + ").",
+                    "/negotiations/room/" + savedRoom.getId()
+            );
+        } catch (Exception e) {
+            log.warn("Failed to notify admins about new room: {}", e.getMessage());
+        }
 
         return response;
     }
@@ -136,7 +162,25 @@ public class NegotiationService {
                 .status(OfferStatus.PENDING)
                 .build();
 
-        return mapToOfferResponse(offerRepository.save(offer));
+        NegotiationDto.OfferResponse response = mapToOfferResponse(offerRepository.save(offer));
+
+        Long recipient = senderId.equals(room.getBuyerId())
+                ? room.getSellerId()
+                : room.getBuyerId();
+
+        try {
+            notificationService.create(
+                    recipient,
+                    "OFFER_MADE",
+                    "New offer received",
+                    "An offer of " + request.getOfferedPrice() + " MMK was made.",
+                    "/negotiations/room/" + roomId
+            );
+        } catch (Exception e) {
+            log.warn("Failed to notify about offer: {}", e.getMessage());
+        }
+
+        return response;
     }
 
     @Transactional
@@ -168,6 +212,71 @@ public class NegotiationService {
 
         offerRepository.save(offer);
         roomRepository.save(room);
+
+        // ================== NEW: reserve listing + cancel other rooms ==================
+
+        // 1. Reserve the listing (only if it's still AVAILABLE)
+        GameListing listing = listingRepository.findById(room.getListingId())
+                .orElseThrow(() -> new IllegalArgumentException("Listing not found"));
+
+        if (listing.getStatus() != GameListing.ListingStatus.AVAILABLE) {
+            throw new IllegalStateException(
+                    "This listing is no longer available. Current status: " + listing.getStatus()
+            );
+        }
+        listing.setStatus(GameListing.ListingStatus.RESERVED);
+        listingRepository.save(listing);
+
+        // 2. Cancel every other OPEN room for this listing
+        List<NegotiationRoom> otherRooms = roomRepository.findByListingIdAndStatusAndIdNot(
+                room.getListingId(),
+                NegotiationStatus.OPEN,
+                roomId
+        );
+
+        for (NegotiationRoom other : otherRooms) {
+            other.setStatus(NegotiationStatus.CANCELLED);
+            roomRepository.save(other);
+
+            try {
+                notificationService.create(
+                        other.getBuyerId(),
+                        "ROOM_CANCELLED",
+                        "Negotiation closed",
+                        "The listing was reserved by another buyer. Your room has been closed.",
+                        "/negotiations/room/" + other.getId()
+                );
+            } catch (Exception e) {
+                log.warn("Failed to notify buyer {} about room cancellation: {}",
+                        other.getBuyerId(), e.getMessage());
+            }
+        }
+
+        // ================ END NEW ================
+
+        try {
+            notificationService.create(
+                    room.getBuyerId(),
+                    "OFFER_ACCEPTED",
+                    "Offer accepted",
+                    "Funds are frozen in escrow. Proceed to the video handover.",
+                    "/negotiations/room/" + roomId
+            );
+        } catch (Exception e) {
+            log.warn("Failed to notify buyer about accepted offer: {}", e.getMessage());
+        }
+
+        try {
+            notificationService.create(
+                    room.getSellerId(),
+                    "OFFER_ACCEPTED",
+                    "Your offer was accepted",
+                    "Funds are frozen in escrow. Proceed to the video handover.",
+                    "/negotiations/room/" + roomId
+            );
+        } catch (Exception e) {
+            log.warn("Failed to notify seller about accepted offer: {}", e.getMessage());
+        }
     }
 
     private void validateBuyerBalance(Long buyerId, BigDecimal requiredAmount) {
@@ -185,6 +294,48 @@ public class NegotiationService {
             throw new IllegalArgumentException("User is not a participant in this room.");
         }
         return room;
+    }
+
+    @Transactional(readOnly = true)
+    public NegotiationDto.RoomResponse getRoom(Long roomId, Long userId, boolean isAdmin) {
+        NegotiationRoom room = roomRepository.findById(roomId)
+                .orElseThrow(() -> new IllegalArgumentException("Negotiation room not found"));
+
+        if (!isAdmin
+                && !room.getBuyerId().equals(userId)
+                && !room.getSellerId().equals(userId)) {
+            throw new IllegalArgumentException("User is not a participant in this room.");
+        }
+
+        return mapToRoomResponse(room);
+    }
+
+    @Transactional(readOnly = true)
+    public List<NegotiationDto.MessageResponse> getMessages(Long roomId, Long userId, boolean isAdmin) {
+        if (!isAdmin) {
+            getValidRoom(roomId, userId);
+        }
+        return messageRepository.findByRoomIdOrderBySentAtAsc(roomId)
+                .stream()
+                .map(this::mapToMessageResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<NegotiationDto.OfferResponse> getOffers(Long roomId, Long userId, boolean isAdmin) {
+        if (!isAdmin) {
+            getValidRoom(roomId, userId);
+        }
+        return offerRepository.findByRoomIdOrderByCreatedAtDesc(roomId)
+                .stream()
+                .map(this::mapToOfferResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Page<NegotiationDto.RoomResponse> getMyRooms(Long userId, Pageable pageable) {
+        return roomRepository.findByBuyerIdOrSellerId(userId, userId, pageable)
+                .map(this::mapToRoomResponse);
     }
 
     private NegotiationDto.RoomResponse mapToRoomResponse(NegotiationRoom room) {

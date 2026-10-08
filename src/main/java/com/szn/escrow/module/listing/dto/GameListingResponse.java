@@ -25,4 +25,8 @@ public class GameListingResponse {
     private ListingStatus status;
     private List<String> imageUrls;
     private LocalDateTime createdAt;
+
+    // Private — only for owner or admin
+    private String gameAccountId;
+    private String verificationCode;
 }

@@ -15,6 +15,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api/v1/listings")
 public class GameListingController {
@@ -57,6 +60,12 @@ public class GameListingController {
         return ResponseEntity.ok(listingService.getListingById(id, currentUser));
     }
 
+    @GetMapping("/verification-code")
+    @PreAuthorize("hasAnyAuthority('ROLE_SELLER', 'ROLE_ADMIN')")
+    public ResponseEntity<Map<String, String>> generateVerificationCode() {
+        return ResponseEntity.ok(Map.of("code", listingService.generateVerificationCode()));
+    }
+
     //get seller own listing he been listed
     @GetMapping("/my-listings")
     @PreAuthorize("hasAnyAuthority('ROLE_SELLER', 'ROLE_ADMIN')")
@@ -94,5 +103,15 @@ public class GameListingController {
             @PathVariable Long id) {
 
         return ResponseEntity.ok(listingService.cancelListing(currentUser.getId(), id));
+    }
+
+    @GetMapping("/games")
+    public ResponseEntity<List<String>> getGameNames() {
+        return ResponseEntity.ok(listingService.getAvailableGameNames());
+    }
+
+    @GetMapping("/platforms")
+    public ResponseEntity<List<String>> getPlatforms() {
+        return ResponseEntity.ok(listingService.getAvailablePlatforms());
     }
 }

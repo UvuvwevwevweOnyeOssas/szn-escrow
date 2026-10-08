@@ -29,11 +29,12 @@ public class CreateListingRequest {
     @DecimalMin(value = "1.00", message = "Price must be at least 1.00")
     private BigDecimal price;
 
-    @NotBlank(message = "Account email/username is required")
-    private String accountEmail;
+    @NotBlank(message = "Game account ID is required")
+    @Size(max = 100, message = "Game account ID is too long")
+    private String gameAccountId;
 
-    @NotBlank(message = "Account password is required")
-    private String accountPassword;
+    @NotBlank(message = "Verification code is required")
+    private String verificationCode;
 
     @NotEmpty(message = "At least one image is required")
     private List<MultipartFile> images;

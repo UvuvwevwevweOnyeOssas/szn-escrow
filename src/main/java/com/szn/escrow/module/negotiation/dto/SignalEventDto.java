@@ -29,6 +29,7 @@ public class SignalEventDto {
         WEBRTC_OFFER,
         WEBRTC_ANSWER,
         WEBRTC_ICE_CANDIDATE,
-        HANDOVER_COMPLETED
+        HANDOVER_COMPLETED,
+        HANDOVER_CANCELLED
     }
 }

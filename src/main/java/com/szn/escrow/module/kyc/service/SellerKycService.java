@@ -10,6 +10,8 @@ import com.szn.escrow.module.kyc.dto.SubmitKycRequest;
 import com.szn.escrow.module.kyc.entity.SellerKyc;
 import com.szn.escrow.module.kyc.entity.SellerKyc.KycStatus;
 import com.szn.escrow.module.kyc.repository.SellerKycRepository;
+import com.szn.escrow.module.notification.service.NotificationService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -18,20 +20,24 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Optional;
 
+@Slf4j
 @Service
 public class SellerKycService {
 
     private final SellerKycRepository kycRepository;
     private final UserRepository userRepository;
     private final FileStorageService fileStorageService;
+    private final NotificationService notificationService;
 
     public SellerKycService(
             SellerKycRepository kycRepository,
             UserRepository userRepository,
-            FileStorageService fileStorageService) {
+            FileStorageService fileStorageService,
+            NotificationService notificationService) {
         this.kycRepository = kycRepository;
         this.userRepository = userRepository;
         this.fileStorageService = fileStorageService;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -72,7 +78,21 @@ public class SellerKycService {
         kyc.setStatus(KycStatus.PENDING);
         kyc.setRejectionReason(null);
 
-        return mapToResponse(kycRepository.save(kyc));
+        SellerKyc saved = kycRepository.save(kyc);
+
+        // Notify admins about the new KYC submission
+        try {
+            notificationService.notifyAdmins(
+                    "KYC_SUBMITTED",
+                    "New KYC submission",
+                    user.getUsername() + " submitted KYC documents for review.",
+                    "/admin/kyc"
+            );
+        } catch (Exception e) {
+            log.warn("Failed to notify admins about KYC: {}", e.getMessage());
+        }
+
+        return mapToResponse(saved);
     }
 
     @Transactional(readOnly = true)
@@ -114,7 +134,31 @@ public class SellerKycService {
             kyc.setRejectionReason(request.getRejectionReason());
         }
 
-        return mapToResponse(kycRepository.save(kyc));
+        SellerKyc saved = kycRepository.save(kyc);
+
+        try {
+            if (saved.getStatus() == KycStatus.APPROVED) {
+                notificationService.create(
+                        saved.getUser().getId(),
+                        "KYC_APPROVED",
+                        "KYC approved",
+                        "You are now a verified seller. You can list accounts.",
+                        "/listings/new"
+                );
+            } else if (saved.getStatus() == KycStatus.REJECTED) {
+                notificationService.create(
+                        saved.getUser().getId(),
+                        "KYC_REJECTED",
+                        "KYC rejected",
+                        "Reason: " + saved.getRejectionReason(),
+                        "/kyc"
+                );
+            }
+        } catch (Exception e) {
+            log.warn("Failed to notify user about KYC review: {}", e.getMessage());
+        }
+
+        return mapToResponse(saved);
     }
 
     private KycResponse mapToResponse(SellerKyc kyc) {

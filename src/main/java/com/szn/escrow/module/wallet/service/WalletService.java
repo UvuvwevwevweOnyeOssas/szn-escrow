@@ -3,6 +3,7 @@ package com.szn.escrow.module.wallet.service;
 import com.szn.escrow.common.service.FileStorageService;
 import com.szn.escrow.module.auth.entity.User;
 import com.szn.escrow.module.auth.repository.UserRepository;
+import com.szn.escrow.module.notification.service.NotificationService;
 import com.szn.escrow.module.wallet.dto.*;
 import com.szn.escrow.module.wallet.entity.TopUpRequest;
 import com.szn.escrow.module.wallet.entity.TopUpRequest.TopUpStatus;
@@ -12,15 +13,18 @@ import com.szn.escrow.module.wallet.entity.WithdrawalRequest.WithdrawalStatus;
 import com.szn.escrow.module.wallet.repository.TopUpRequestRepository;
 import com.szn.escrow.module.wallet.repository.WalletRepository;
 import com.szn.escrow.module.wallet.repository.WithdrawalRequestRepository;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.util.List;
 
+@Slf4j
 @Service
 public class WalletService {
 
@@ -29,18 +33,21 @@ public class WalletService {
     private final WithdrawalRequestRepository withdrawalRepository;
     private final UserRepository userRepository;
     private final FileStorageService fileStorageService;
+    private final NotificationService notificationService;
 
     public WalletService(
             WalletRepository walletRepository,
             TopUpRequestRepository topUpRepository,
             WithdrawalRequestRepository withdrawalRepository,
             UserRepository userRepository,
-            FileStorageService fileStorageService) {
+            FileStorageService fileStorageService,
+            NotificationService notificationService) {
         this.walletRepository = walletRepository;
         this.topUpRepository = topUpRepository;
         this.withdrawalRepository = withdrawalRepository;
         this.userRepository = userRepository;
         this.fileStorageService = fileStorageService;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -75,7 +82,7 @@ public class WalletService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
 
-        List<String> proofUrls = fileStorageService.storeKycImages(List.of(request.getPaymentProof()));
+        List<String> proofUrls = fileStorageService.storePaymentProofImages(List.of(request.getPaymentProof()));
         String proofUrl = proofUrls.get(0);
         String refCode = generateUniqueRefCode();
 
@@ -89,7 +96,36 @@ public class WalletService {
                 .status(TopUpStatus.PENDING)
                 .build();
 
-        return mapToTopUpResponse(topUpRepository.save(topUp));
+        TopUpRequest saved = topUpRepository.save(topUp);
+
+        // Notify admins about the new top-up request
+        try {
+            notificationService.notifyAdmins(
+                    "TOPUP_REQUEST",
+                    "New top-up request",
+                    user.getUsername() + " submitted a top-up of "
+                            + formatMoney(saved.getAmount()) + " MMK (Ref: " + saved.getRefCode() + ").",
+                    "/admin/wallet/topups"
+            );
+        } catch (Exception e) {
+            log.warn("Failed to notify admins about top-up: {}", e.getMessage());
+        }
+
+        // Confirm to the user
+        try {
+            notificationService.create(
+                    user.getId(),
+                    "TOPUP_SUBMITTED",
+                    "Top-up submitted",
+                    "We received your top-up of " + formatMoney(saved.getAmount())
+                            + " MMK. Awaiting admin approval.",
+                    "/wallet/topups"
+            );
+        } catch (Exception e) {
+            log.warn("Failed to notify user about top-up submission: {}", e.getMessage());
+        }
+
+        return mapToTopUpResponse(saved);
     }
 
     @Transactional
@@ -117,7 +153,31 @@ public class WalletService {
             topUp.setRejectionReason(rejectionReason);
         }
 
-        return mapToTopUpResponse(topUpRepository.save(topUp));
+        TopUpRequest saved = topUpRepository.save(topUp);
+
+        try {
+            if (approve) {
+                notificationService.create(
+                        saved.getUser().getId(),
+                        "TOPUP_APPROVED",
+                        "Top-up approved",
+                        formatMoney(saved.getAmount()) + " MMK has been added to your wallet.",
+                        "/wallet"
+                );
+            } else {
+                notificationService.create(
+                        saved.getUser().getId(),
+                        "TOPUP_REJECTED",
+                        "Top-up rejected",
+                        "Reason: " + saved.getRejectionReason(),
+                        "/wallet/topups"
+                );
+            }
+        } catch (Exception e) {
+            log.warn("Failed to notify user about top-up review: {}", e.getMessage());
+        }
+
+        return mapToTopUpResponse(saved);
     }
 
     @Transactional
@@ -129,7 +189,6 @@ public class WalletService {
             throw new IllegalArgumentException("Insufficient available balance for withdrawal.");
         }
 
-        // Lock funds into frozenBalance during processing
         wallet.setAvailableBalance(wallet.getAvailableBalance().subtract(request.getAmount()));
         wallet.setFrozenBalance(wallet.getFrozenBalance().add(request.getAmount()));
         walletRepository.save(wallet);
@@ -143,11 +202,46 @@ public class WalletService {
                 .status(WithdrawalStatus.PENDING)
                 .build();
 
-        return mapToWithdrawalResponse(withdrawalRepository.save(withdrawal));
+        WithdrawalRequest saved = withdrawalRepository.save(withdrawal);
+
+        // Notify admins about the new withdrawal request
+        try {
+            notificationService.notifyAdmins(
+                    "WITHDRAWAL_REQUEST",
+                    "New withdrawal request",
+                    wallet.getUser().getUsername() + " requested a withdrawal of "
+                            + formatMoney(saved.getAmount()) + " MMK.",
+                    "/admin/wallet/withdrawals"
+            );
+        } catch (Exception e) {
+            log.warn("Failed to notify admins about withdrawal: {}", e.getMessage());
+        }
+
+        // Confirm to the user
+        try {
+            notificationService.create(
+                    wallet.getUser().getId(),
+                    "WITHDRAWAL_SUBMITTED",
+                    "Withdrawal submitted",
+                    "We received your withdrawal of " + formatMoney(saved.getAmount())
+                            + " MMK. Awaiting admin approval.",
+                    "/wallet/withdrawals"
+            );
+        } catch (Exception e) {
+            log.warn("Failed to notify user about withdrawal submission: {}", e.getMessage());
+        }
+
+        return mapToWithdrawalResponse(saved);
     }
 
     @Transactional
-    public WithdrawalResponse reviewWithdrawal(Long withdrawalId, boolean approve, String adminRef, String rejectionReason) {
+    public WithdrawalResponse reviewWithdrawal(
+            Long withdrawalId,
+            boolean approve,
+            String adminRef,
+            String rejectionReason,
+            MultipartFile proofImage) {
+
         WithdrawalRequest withdrawal = withdrawalRepository.findById(withdrawalId)
                 .orElseThrow(() -> new IllegalArgumentException("Withdrawal request not found"));
 
@@ -159,10 +253,15 @@ public class WalletService {
                 .orElseThrow(() -> new IllegalArgumentException("Wallet not found"));
 
         if (approve) {
+            if (proofImage == null || proofImage.isEmpty()) {
+                throw new IllegalArgumentException("Transfer proof image is required to approve a withdrawal.");
+            }
+
+            List<String> urls = fileStorageService.storePaymentProofImages(List.of(proofImage));
+            withdrawal.setAdminProofUrl(urls.get(0));
             withdrawal.setStatus(WithdrawalStatus.APPROVED);
             withdrawal.setAdminTransactionRef(adminRef);
 
-            // Deduct permanently from frozenBalance
             wallet.setFrozenBalance(wallet.getFrozenBalance().subtract(withdrawal.getAmount()));
         } else {
             if (rejectionReason == null || rejectionReason.isBlank()) {
@@ -171,18 +270,48 @@ public class WalletService {
             withdrawal.setStatus(WithdrawalStatus.REJECTED);
             withdrawal.setRejectionReason(rejectionReason);
 
-            // Return frozen funds back to availableBalance
             wallet.setFrozenBalance(wallet.getFrozenBalance().subtract(withdrawal.getAmount()));
             wallet.setAvailableBalance(wallet.getAvailableBalance().add(withdrawal.getAmount()));
         }
 
         walletRepository.save(wallet);
-        return mapToWithdrawalResponse(withdrawalRepository.save(withdrawal));
+        WithdrawalRequest saved = withdrawalRepository.save(withdrawal);
+
+        try {
+            if (approve) {
+                notificationService.create(
+                        saved.getUser().getId(),
+                        "WITHDRAWAL_APPROVED",
+                        "Withdrawal approved",
+                        formatMoney(saved.getAmount()) + " MMK has been sent to your account.",
+                        "/wallet/withdrawals"
+                );
+            } else {
+                notificationService.create(
+                        saved.getUser().getId(),
+                        "WITHDRAWAL_REJECTED",
+                        "Withdrawal rejected",
+                        "Reason: " + saved.getRejectionReason(),
+                        "/wallet/withdrawals"
+                );
+            }
+        } catch (Exception e) {
+            log.warn("Failed to notify user about withdrawal review: {}", e.getMessage());
+        }
+
+        return mapToWithdrawalResponse(saved);
     }
 
     @Transactional(readOnly = true)
     public Page<TopUpResponse> getMyTopUps(Long userId, Pageable pageable) {
         return topUpRepository.findByUserId(userId, pageable).map(this::mapToTopUpResponse);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<WithdrawalResponse> getMyWithdrawals(Long userId, Pageable pageable) {
+        return withdrawalRepository
+                .findByUserId(userId, pageable)
+                .map(this::mapToWithdrawalResponse);
     }
 
     @Transactional(readOnly = true)
@@ -205,9 +334,9 @@ public class WalletService {
         return ref;
     }
 
-    // ==========================================
-    // ESCROW / NEGOTIATION INTEGRATION METHODS
-    // ==========================================
+    private String formatMoney(BigDecimal amount) {
+        return String.format("%,.0f", amount);
+    }
 
     @Transactional(readOnly = true)
     public BigDecimal getAvailableBalance(Long userId) {
@@ -246,9 +375,6 @@ public class WalletService {
         walletRepository.save(wallet);
     }
 
-    /**
-     * Permanently deducts frozen funds from the buyer's wallet when trade completes.
-     */
     @Transactional
     public void deductFrozenFunds(Long userId, BigDecimal amount) {
         Wallet wallet = walletRepository.findByUserIdWithLock(userId)
@@ -262,9 +388,6 @@ public class WalletService {
         walletRepository.save(wallet);
     }
 
-    /**
-     * Credits the net payout directly into the seller's available balance.
-     */
     @Transactional
     public void addAvailableBalance(Long userId, BigDecimal amount) {
         User user = userRepository.findById(userId)
@@ -303,6 +426,7 @@ public class WalletService {
                 .status(withdrawal.getStatus())
                 .adminTransactionRef(withdrawal.getAdminTransactionRef())
                 .rejectionReason(withdrawal.getRejectionReason())
+                .adminProofUrl(withdrawal.getAdminProofUrl())
                 .createdAt(withdrawal.getCreatedAt())
                 .build();
     }

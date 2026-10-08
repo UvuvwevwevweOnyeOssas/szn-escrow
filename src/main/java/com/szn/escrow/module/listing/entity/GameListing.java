@@ -23,7 +23,8 @@ public class GameListing {
         AVAILABLE,
         REJECTED,
         SOLD,
-        CANCELLED
+        CANCELLED,
+        RESERVED
     }
 
     @Id
@@ -49,11 +50,13 @@ public class GameListing {
     @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal price;
 
-    @Column(name = "account_email", nullable = false)
-    private String accountEmail;
+    /** Seller's in-game account ID. Private — visible only to seller and admin. */
+    @Column(name = "game_account_id", nullable = false, length = 100)
+    private String gameAccountId;
 
-    @Column(name = "account_password", nullable = false)
-    private String accountPassword;
+    /** Random code the seller must paste into their game bio for verification. */
+    @Column(name = "verification_code", nullable = false, unique = true, length = 20)
+    private String verificationCode;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)

@@ -56,6 +56,9 @@ public class WithdrawalRequest {
     @Column(name = "admin_transaction_ref")
     private String adminTransactionRef;
 
+    @Column(name = "admin_proof_url")
+    private String adminProofUrl;
+
     @Column(name = "rejection_reason")
     private String rejectionReason;
 

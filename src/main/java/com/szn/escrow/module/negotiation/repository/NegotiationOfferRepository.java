@@ -13,5 +13,6 @@ public interface NegotiationOfferRepository extends JpaRepository<NegotiationOff
 
     List<NegotiationOffer> findByRoomIdAndStatus(Long roomId, OfferStatus status);
 
-    Optional<NegotiationOffer> findTopByRoomIdOrderByCreatedAtDesc(Long roomId);
+   
+    List<NegotiationOffer> findByRoomIdOrderByCreatedAtDesc(Long roomId);
 }

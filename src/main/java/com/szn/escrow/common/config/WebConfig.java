@@ -12,15 +12,15 @@ import java.nio.file.Paths;
 public class WebConfig implements WebMvcConfigurer {
 
     @Value("${app.file.upload-dir:uploads/listings}")
-    private String uploadDir;
+    private String listingUploadDir;
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
-        Path uploadPath = Paths.get(uploadDir);
-        String absolutePath = uploadPath.toFile().getAbsolutePath();
+        Path listingPath = Paths.get(listingUploadDir).toAbsolutePath();
 
-        // Maps GET requests to /uploads/listings/** directly to the server filesystem
+        // Only listing images are served statically.
+        // KYC documents are served via SellerKycController (with ownership/admin check).
         registry.addResourceHandler("/uploads/listings/**")
-                .addResourceLocations("file:" + absolutePath + "/");
+                .addResourceLocations("file:" + listingPath + "/");
     }
 }

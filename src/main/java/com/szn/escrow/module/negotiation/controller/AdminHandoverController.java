@@ -20,10 +20,6 @@ public class AdminHandoverController {
     private final HandoverService handoverService;
     private final SimpMessagingTemplate messagingTemplate;
 
-    @GetMapping("/{roomId}/credentials")
-    public ResponseEntity<String> getDecryptedCredentials(@PathVariable Long roomId) {
-        return ResponseEntity.ok(handoverService.getDecryptedCredentialsForAdmin(roomId));
-    }
 
     @PostMapping("/{roomId}/complete")
     public ResponseEntity<String> completeHandover(@PathVariable Long roomId) {
@@ -39,6 +35,25 @@ public class AdminHandoverController {
         messagingTemplate.convertAndSend("/topic/room/" + roomId, event);
 
         return ResponseEntity.ok("Handover completed successfully. Funds disbursed to seller minus 8% platform fee.");
+    }
+
+    @PostMapping("/{roomId}/cancel")
+    public ResponseEntity<String> cancelHandover(
+            @PathVariable Long roomId,
+            @RequestParam(required = false) String reason) {
+
+        handoverService.cancelHandover(roomId, reason);
+
+        SignalEventDto event = SignalEventDto.builder()
+                .type(SignalEventDto.EventType.HANDOVER_CANCELLED )   // or add CANCELLED
+                .roomId(roomId)
+                .payload("Deal cancelled by admin. Funds returned to buyer.")
+                .timestamp(LocalDateTime.now())
+                .build();
+
+        messagingTemplate.convertAndSend("/topic/room/" + roomId, event);
+
+        return ResponseEntity.ok("Deal cancelled. Buyer's funds have been unfrozen.");
     }
 
     @GetMapping("/stats")

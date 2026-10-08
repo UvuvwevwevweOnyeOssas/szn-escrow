@@ -12,6 +12,7 @@ import org.springframework.security.config.annotation.authentication.configurati
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -38,17 +39,34 @@ public class SecurityConfig {
                     corsConfig.setAllowCredentials(true);
                     return corsConfig;
                 }))
-                .csrf(csrf -> csrf.disable())
+                .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        // ---- Static uploads ----
+                        .requestMatchers("/uploads/listings/**").permitAll()
+                        .requestMatchers("/uploads/kyc/**").denyAll()
+                        .requestMatchers("/uploads/**").denyAll()
+
+
+                        // ---- Auth + WebSocket ----
                         .requestMatchers("/api/v1/auth/**").permitAll()
-                        .requestMatchers("/ws-escrow/**").permitAll() // Allows initial SockJS HTTP handshake
+                        .requestMatchers("/ws-escrow/**").permitAll()
+
+                        // ---- Admin-only ----
                         .requestMatchers("/api/v1/kyc/admin/**").hasAuthority("ROLE_ADMIN")
                         .requestMatchers("/api/v1/listings/admin/**").hasAuthority("ROLE_ADMIN")
                         .requestMatchers("/api/v1/wallet/admin/**").hasAuthority("ROLE_ADMIN")
+                        .requestMatchers("/api/v1/wallet/**").authenticated()
                         .requestMatchers("/api/v1/admin/**").hasAuthority("ROLE_ADMIN")
+
+                        // ---- Authenticated (user-facing) ----
+                        .requestMatchers("/api/v1/kyc/**").authenticated()
                         .requestMatchers("/api/v1/listings/my-listings").authenticated()
+
+                        // ---- Public listing browse ----
                         .requestMatchers(HttpMethod.GET, "/api/v1/listings", "/api/v1/listings/{id}").permitAll()
+
+                        // ---- Everything else needs auth ----
                         .anyRequest().authenticated()
                 )
                 .authenticationProvider(authenticationProvider())

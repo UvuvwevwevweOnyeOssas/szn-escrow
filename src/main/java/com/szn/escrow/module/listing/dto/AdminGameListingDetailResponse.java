@@ -21,10 +21,9 @@ public class AdminGameListingDetailResponse {
     private BigDecimal price;
     private ListingStatus status;
     private List<String> imageUrls;
-
-    // Decrypted sensitive credentials for Admin verification
-    private String accountEmail;
-    private String accountPassword;
-
     private LocalDateTime createdAt;
+
+    // Verification data for admin
+    private String gameAccountId;
+    private String verificationCode;
 }
